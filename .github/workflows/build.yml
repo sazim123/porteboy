@@ -1,0 +1,98 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Find project (ZIP or plain folder)
+        id: find
+        run: |
+          set -eu
+          ZIP="$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1)"
+          if [ -n "$ZIP" ]; then
+            echo "Using zip: $ZIP"
+            rm -rf _project
+            mkdir _project
+            unzip -q "$ZIP" -d _project
+            SETTINGS="$(find _project -name settings.gradle.kts | head -n 1)"
+          else
+            SETTINGS="$(find . -name settings.gradle.kts -not -path './.git/*' | head -n 1)"
+          fi
+          if [ -z "${SETTINGS:-}" ]; then
+            echo "::error::settings.gradle.kts পাওয়া যায়নি। ZIP ফাইলটি রিপোজিটরির সবচেয়ে বাইরের ফোল্ডারে (root) আপলোড করেছ কি?"
+            exit 1
+          fi
+          DIR="$(cd "$(dirname "$SETTINGS")" && pwd)"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "Project dir: $DIR"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: |
+          set -eu
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: 8.14.3
+
+      - name: Build debug APK
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: |
+          set -eu
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          APK="$(find '${{ steps.find.outputs.dir }}/app/build/outputs/apk/debug' -name '*.apk' | head -n 1)"
+          if [ -z "$APK" ]; then
+            echo "::error::APK পাওয়া যায়নি"
+            exit 1
+          fi
+          cp "$APK" "$GITHUB_WORKSPACE/dist/porteboy-debug.apk"
+          ls -l "$GITHUB_WORKSPACE/dist"
+
+      - name: Upload APK (Artifacts)
+        uses: actions/upload-artifact@v6
+        with:
+          name: porteboy-debug-apk
+          path: dist/porteboy-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish APK to Releases
+        if: github.event_name == 'push'
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Porteboy build ${{ github.run_number }}
+          body: "Porteboy debug APK. Download porteboy-debug.apk and install it."
+          files: dist/porteboy-debug.apk
