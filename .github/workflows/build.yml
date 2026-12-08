@@ -1,5 +1,7 @@
 name: Build APK
 
+# রিপোজিটরিতে যেকোনো পুশ (ZIP আপলোড, ফাইল বদল) হলেই APK বানায়।
+# "Actions" ট্যাব থেকে হাতে চালাতেও পারো (Run workflow)।
 on:
   push:
   workflow_dispatch:
@@ -49,13 +51,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # GitHub-এর মেশিনে Android SDK আগে থেকেই আছে। শুধু লাইসেন্স মেনে দরকারি প্যাকেজ নামাই।
       - name: Install SDK packages
         run: |
           set -eu
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0"
+          SDKM="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKM" ]; then SDKM="$(command -v sdkmanager)"; fi
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "build-tools;35.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
@@ -86,6 +89,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Releases পেজ থেকে সরাসরি APK নামানো যায় (ফোনে সবচেয়ে সহজ)। না হলেও বিল্ড ফেল হবে না।
       - name: Publish APK to Releases
         if: github.event_name == 'push'
         continue-on-error: true
